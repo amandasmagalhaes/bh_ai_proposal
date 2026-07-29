@@ -1,0 +1,416 @@
+---
+title: "Belo Horizonte AI proposal"
+date: today
+---
+
+```{r}
+#| label: Load packages
+#| code-summary: Load packages
+
+library(pacman)
+
+p_load(
+  # Data manipulation
+  tidyverse,
+  here,
+
+  # Data import/export
+  haven,
+  readxl,
+  writexl,
+
+  # Descriptive statistics
+  janitor,
+  gtsummary,
+
+  # Tables
+  gt,
+
+  # Figures
+  ggrepel,
+  patchwork,
+
+  # Spatial data
+  dodgr,
+  geobr,
+  igraph,
+  osmdata,
+  sf,
+  sfnetworks,
+  tidygraph,
+
+  # Python integration
+  reticulate
+)
+```
+
+## Virtual audit
+
+The ELSI-Urbe Virtual Audit subproject was conducted using a systematic observation method between April and October 2024, based on available Google Street View images. The audit was performed at the street-segment level, considering both sides of the street, and later aggregated into census tracts, which were defined as neighborhoods. The sampling process was carried out in stages, sequentially selecting municipalities (the most populous municipality participating in ELSI-Brazil from each federative unit, with 20 available), census tracts (with ELSI-Brazil interviews), and random street segments. Data collection was conducted by a single trained rater using a multidimensional instrument and a field manual.
+
+In the present analysis, we included only street segments from Belo Horizonte (n = 165 segments).
+
+```{r}
+#| label: Read data
+#| code-summary: Read data
+
+audit <- read_dta(
+  here("Auditoria Virtual Amostra Total - 27 cidades.dta")
+)
+```
+
+```{r}
+#| label: Summarize segments by cities
+#| code-summary: Summarize segments cities
+
+audit |>
+  tabyl(cidade) |>
+  adorn_pct_formatting(digits = 1)
+```
+
+```{r}
+#| label: Create segments spatial data
+#| code-summary: Create segments spatial data
+
+audit_sf <- audit |>
+  st_as_sf(
+    wkt = "wkt",
+    crs = 4326
+  )
+```
+
+```{r}
+#| label: Read street network
+#| code-summary: Read street network
+
+if (file.exists(here("bh_roads.rds"))) {
+
+  bh_roads <- readRDS(
+    here("bh_roads.rds")
+  )
+
+} else {
+
+  bh_roads <- opq(
+    "Belo Horizonte, Minas Gerais, Brazil"
+  ) |>
+    add_osm_feature(
+      key = "highway"
+    ) |>
+    osmdata_sf()
+
+  saveRDS(
+    bh_roads,
+    here("bh_roads.rds")
+  )
+
+}
+```
+
+```{r}
+#| label: Read municipality boundary
+#| code-summary: Read municipality boundary
+
+bh_boundary <- read_municipality(
+  code_muni = 3106200,
+  year = 2020
+) |>
+  st_transform(
+    st_crs(bh_roads$osm_lines)
+  )
+```
+
+```{r}
+#| label: Plot Belo Horizonte street segments
+#| code-summary: Plot Belo Horizonte street segments
+
+ggplot() +
+  # Municipality boundary
+  geom_sf(
+    data = bh_boundary,
+    fill = "white",
+    color = "black",
+    linewidth = 0.5,
+    show.legend = FALSE
+  ) +
+
+  # Street network
+  geom_sf(
+    data = st_intersection(
+      bh_roads$osm_lines,
+      bh_boundary
+    ),
+    aes(color = "Belo Horizonte street network"),
+    linewidth = 0.15,
+    key_glyph = draw_key_path
+  ) +
+
+  # Sampled street segments
+  geom_sf(
+    data = audit_sf |>
+      filter(cidade == "Belo Horizonte"),
+    aes(color = "Sampled street segments (n = 165)"),
+    linewidth = 0.5,
+    key_glyph = draw_key_path
+  ) +
+
+  scale_color_manual(
+    name = NULL,
+    values = c(
+      "Belo Horizonte street network" = "grey80",
+      "Sampled street segments (n = 165)" = "#D73027"
+    ),
+    guide = guide_legend(
+      override.aes = list(
+        linewidth = c(0.3, 1.0),
+        linetype = 1
+      )
+    )
+  ) +
+
+  coord_sf(expand = TRUE) +
+
+  theme_void() +
+  theme(
+    legend.position = "right",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 11)
+  )
+```
+
+## Gemini
+
+The Gemini assessment was conducted using the same street-segment sample included in the virtual audit. To obtain Google Street View images for automated evaluation, sampling points were generated along each street segment at approximately 25-meter intervals. The first and last points of each segment were always retained, while the penultimate point was removed whenever necessary to avoid a final interval shorter than half of the target distance (12.5 m). This procedure ensured a more uniform distribution of sampling locations along each street segment.
+
+In the present analysis, the same 165 street segments resulted in 920 sampling points (mean = 5.6 points per street segment).
+
+```{r}
+#| label: Summarize sampled points by city
+#| code-summary: Summarize sampled points by city
+
+gemini_points <- read_xlsx("gemini_points.xlsx")
+
+gemini_points |>
+  filter(field == "virtual") |>
+  tabyl(city) |>
+  adorn_pct_formatting(digits = 1)
+```
+
+```{r}
+#| label: Create points spatial data
+#| code-summary: Create points spatial data
+
+gemini_points_sf <- gemini_points |>
+  filter(
+    city == "Belo Horizonte",
+    field == "virtual"
+  ) |>
+  st_as_sf(
+    coords = c("lon", "lat"),
+    crs = 4326,
+    remove = FALSE
+  )
+```
+
+```{r}
+#| label: Plot Belo Horizonte street segments and points
+#| code-summary: Plot Belo Horizonte street segments and points
+
+ggplot() +
+  # Municipality boundary
+  geom_sf(
+    data = bh_boundary,
+    fill = "white",
+    color = "black",
+    linewidth = 0.5,
+    show.legend = FALSE
+  ) +
+
+  # Street network
+  geom_sf(
+    data = st_intersection(
+      bh_roads$osm_lines,
+      bh_boundary
+    ),
+    aes(color = "Belo Horizonte street network"),
+    linewidth = 0.15,
+    key_glyph = draw_key_path
+  ) +
+
+  # Sampled points
+  geom_sf(
+    data = gemini_points_sf,
+    aes(color = "Sampled points (n = 920)"),
+    size = 0.20,
+    alpha = 0.8
+  ) +
+
+  # Sampled street segments
+  geom_sf(
+    data = audit_sf |>
+      filter(cidade == "Belo Horizonte"),
+    aes(color = "Sampled street segments (n = 165)"),
+    linewidth = 0.6,
+    key_glyph = draw_key_path
+  ) +
+
+  scale_color_manual(
+    name = NULL,
+    values = c(
+      "Belo Horizonte street network" = "grey80",
+      "Sampled points (n = 920)" = "#2C7FB8",
+      "Sampled street segments (n = 165)" = "#D73027"
+    ),
+    guide = guide_legend(
+      override.aes = list(
+        linewidth = c(0.3, 0, 1.0),
+        linetype = c(1, 0, 1),
+        shape = c(NA, 16, NA),
+        size = c(NA, 2.5, NA)
+      )
+    )
+  ) +
+
+  coord_sf(expand = TRUE) +
+
+  theme_void() +
+  theme(
+    legend.position = "right",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 11)
+  )
+```
+
+## BEPIDL
+
+The road network was obtained from OpenStreetMap using the OSMnx package. Street segments and road intersections were extracted from the driving network. The network was then simplified and nearby intersections were consolidated to create a standardized representation of the street network for subsequent analyses.
+
+For the comparison between approaches, the BEPIDL algorithm will be applied to the same 920 sampling points distributed along the 165 street segments included in the virtual audit and Gemini assessments.
+
+In the present analysis, the BEPIDL algorithm will also be applied to all road intersections in Belo Horizonte. The resulting road network comprises 72,804 street segments and 25,813 intersections, enabling the generation of city-wide environmental indicators for subsequent analyses of health outcomes.
+
+```{r}
+#| label: Summarize OSM network by city
+#| code-summary: Summarize OSM network by city
+
+gpkg <- "capitals_segments_osmnx.gpkg"
+
+# List all layers
+layers <- st_layers(gpkg)$name
+
+summary_list <- list()
+
+for (layer in layers) {
+  if (grepl("(_nodes|_edges)$", layer)) {
+    city <- gsub("(_nodes|_edges)$", "", layer)
+
+    type <- ifelse(
+      grepl("_nodes$", layer),
+      "Nodes (intersections)",
+      "Edges (sreet segments)"
+    )
+
+    gdf <- st_read(
+      gpkg,
+      layer = layer,
+      quiet = TRUE
+    )
+
+    summary_list[[length(summary_list) + 1]] <- data.frame(
+      City = city,
+      Type = type,
+      Count = nrow(gdf)
+    )
+  }
+}
+
+summary_df <- bind_rows(summary_list)
+
+# Summary table by city
+summary_table <- summary_df |>
+  pivot_wider(
+    names_from = Type,
+    values_from = Count,
+    values_fill = 0
+  ) |>
+  arrange(City)
+
+# Overall totals
+total_nodes <- summary_df |>
+  filter(Type == "Nodes") |>
+  summarise(total = sum(Count)) |>
+  pull(total)
+
+total_edges <- summary_df |>
+  filter(Type == "Edges") |>
+  summarise(total = sum(Count)) |>
+  pull(total)
+
+print(summary_table, n=50)
+```
+
+```{r}
+#| label: Plot Belo Horizonte street network and intersections
+#| code-summary: Plot Belo Horizonte street network and intersections
+
+# Read Belo Horizonte nodes
+bh_nodes <- st_read(
+  "capitals_segments_osmnx.gpkg",
+  layer = "belo_horizonte_nodes",
+  quiet = TRUE
+)
+
+ggplot() +
+  # Municipality boundary
+  geom_sf(
+    data = bh_boundary,
+    fill = "white",
+    color = "black",
+    linewidth = 0.5,
+    show.legend = FALSE
+  ) +
+
+  # Street network
+  geom_sf(
+    data = st_intersection(
+      bh_roads$osm_lines,
+      bh_boundary
+    ),
+    aes(color = "Belo Horizonte street network"),
+    linewidth = 0.15,
+    key_glyph = draw_key_path
+  ) +
+
+  # Intersections
+  geom_sf(
+    data = bh_nodes,
+    aes(color = "Intersections (n = 25,813)"),
+    size = 0.15,
+    shape = 16
+  ) +
+
+  scale_color_manual(
+    name = NULL,
+    values = c(
+      "Belo Horizonte street network" = "grey80",
+      "Intersections (n = 25,813)" = "#1B9E77"
+    ),
+    guide = guide_legend(
+      override.aes = list(
+        linewidth = c(0.3, 0),
+        linetype = c(1, 0),
+        shape = c(NA, 16),
+        size = c(NA, 2.5)
+      )
+    )
+  ) +
+
+  coord_sf(expand = TRUE) +
+
+  theme_void() +
+  theme(
+    legend.position = "right",
+    legend.key = element_blank(),
+    legend.text = element_text(size = 11)
+  )
+```

@@ -1,0 +1,11 @@
+_freeze
+.quarto/
+\index_cache
+
+*.csv
+*.xlsx
+*.dta
+*.rds
+*.gpkg
+/.quarto/
+**/*.quarto_ipynb
